@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import type { TuiDialogAlertProps, TuiDialogPromptProps, TuiPluginApi } from "@opencode-ai/plugin/tui"
-import plugin from "../src/tui"
+import type { TuiDialogPromptProps, TuiPluginApi } from "@opencode-ai/plugin/tui"
+import type { AnswerDialogProps } from "../src/answer-dialog"
+import plugin, { createTui } from "../src/tui"
+import { wrapQuestion } from "../src/wrap"
 
 type SdkCall = {
   parameters: Record<string, unknown>
@@ -23,6 +25,7 @@ type SetupOptions = {
   logError?: Error
   forkPromptGate?: Promise<void>
   forkGate?: Promise<void>
+  deleteFailures?: number
   home?: boolean
 }
 
@@ -40,9 +43,10 @@ function setup(options: SetupOptions = {}) {
   let forkSequence = 0
   let command: RegisteredCommand | undefined
   let dialogPrompt: TuiDialogPromptProps | undefined
-  let dialogAlert: TuiDialogAlertProps | undefined
+  let answerDialog: AnswerDialogProps | undefined
   let dispose: (() => void | Promise<void>) | undefined
   let dialogOnClose: (() => void) | undefined
+  let deleteFailures = options.deleteFailures ?? 0
   const lifecycle = new AbortController()
 
   const waitForGate = (gate: Promise<void>, sdkOptions: Record<string, unknown>) => {
@@ -90,6 +94,10 @@ function setup(options: SetupOptions = {}) {
       },
       delete: async (parameters: Record<string, unknown>, sdkOptions: Record<string, unknown>) => {
         calls.deletes.push({ parameters, options: sdkOptions })
+        if (deleteFailures > 0) {
+          deleteFailures -= 1
+          throw new Error("delete failed")
+        }
         return { data: true }
       },
       abort: async (parameters: Record<string, unknown>, sdkOptions: Record<string, unknown>) => {
@@ -101,6 +109,8 @@ function setup(options: SetupOptions = {}) {
 
   const api = {
     client,
+    renderer: { height: 24 },
+    theme: { current: { text: {}, textMuted: {} } },
     route: { current: options.home ? { name: "home" } : { name: "session", params: { sessionID: "parent-1" } } },
     keymap: {
       registerLayer: (layer: { commands: RegisteredCommand[] }) => {
@@ -115,11 +125,6 @@ function setup(options: SetupOptions = {}) {
       },
       DialogPrompt: (props: TuiDialogPromptProps) => {
         dialogPrompt = props
-        return {}
-      },
-      DialogAlert: (props: TuiDialogAlertProps) => {
-        if (options.answerDialogError) throw options.answerDialogError
-        dialogAlert = props
         return {}
       },
       dialog: {
@@ -146,9 +151,17 @@ function setup(options: SetupOptions = {}) {
       },
     },
   } as unknown as TuiPluginApi
+  const testTui = createTui({
+    renderAnswer: (props) => {
+      if (options.answerDialogError) throw options.answerDialogError
+      answerDialog = props
+      return {} as never
+    },
+    wait: async () => {},
+  })
 
   const initialize = async (pluginOptions: Record<string, unknown> = {}) => {
-    await plugin.tui(api, pluginOptions, {} as never)
+    await testTui(api, pluginOptions, {} as never)
   }
   const run = async (question: string) => {
     command?.run()
@@ -164,8 +177,8 @@ function setup(options: SetupOptions = {}) {
     get dialogPrompt() {
       return dialogPrompt
     },
-    get dialogAlert() {
-      return dialogAlert
+    get answerDialog() {
+      return answerDialog
     },
     initialize,
     run,
@@ -202,18 +215,17 @@ describe("btw TUI plugin", () => {
     })
 
     const forkPrompt = harness.calls.prompts.find((call) => call.parameters.sessionID === "fork-1")
-    expect(forkPrompt).toMatchObject({
-      parameters: {
-        tools: { "*": false },
-        system: expect.stringContaining("NO tools"),
-      },
-      options: { throwOnError: true },
-    })
-    expect(JSON.stringify(forkPrompt?.parameters.parts)).toContain("what is 6 * 7?")
+    expect(forkPrompt?.parameters.tools).toEqual({ "*": false })
+    expect(forkPrompt?.parameters.noReply).not.toBe(true)
+    expect(forkPrompt?.parameters.system).toEqual(expect.stringContaining("NO tools"))
+    expect(forkPrompt?.parameters.parts).toEqual([
+      { type: "text", text: wrapQuestion("what is 6 * 7?") },
+    ])
+    expect(forkPrompt?.options).toMatchObject({ throwOnError: true })
 
     expect(harness.calls.prompts.some((call) => call.parameters.sessionID === "parent-1")).toBe(false)
-    expect(harness.dialogAlert?.title).toBe("/btw what is 6 * 7?")
-    expect(harness.dialogAlert?.message).toBe("42")
+    expect(harness.answerDialog?.question).toBe("what is 6 * 7?")
+    expect(harness.answerDialog?.answer).toBe("42")
     expect(harness.calls.sizes.at(-1)).toBe("large")
     expect(harness.calls.deletes.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
   })
@@ -235,7 +247,7 @@ describe("btw TUI plugin", () => {
     releaseFirst()
     await Promise.all([first, second])
     expect(harness.calls.forks).toHaveLength(1)
-    expect(harness.dialogAlert?.message).toBe("42")
+    expect(harness.answerDialog?.answer).toBe("42")
     expect(harness.calls.toasts.at(-1)?.message).toContain("already in progress")
   })
 
@@ -309,7 +321,9 @@ describe("btw TUI plugin", () => {
     releasePrompt()
     await request
 
-    expect(harness.dialogAlert).toBeUndefined()
+    expect(harness.answerDialog).toBeUndefined()
+    expect(harness.calls.aborts.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
+    expect(harness.calls.logs.some((call) => call.parameters.message === "cancelled")).toBe(true)
   })
 
   test("disposal does not clear a dialog the plugin does not own", async () => {
@@ -328,6 +342,7 @@ describe("btw failure isolation", () => {
 
     expect(harness.calls.forks).toHaveLength(0)
     expect(harness.calls.toasts.at(-1)?.variant).toBe("warning")
+    expect(harness.dialogPrompt?.busy).not.toBe(true)
   })
 
   test("SDK failures become warnings and do not reject the command", async () => {
@@ -346,6 +361,56 @@ describe("btw failure isolation", () => {
 
     expect(harness.calls.toasts.at(-1)?.message).toContain("provider rejected request")
     expect(harness.calls.deletes.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
+  })
+
+  test("a rejected fork prompt warns and still deletes the fork", async () => {
+    const harness = setup({ forkPromptError: new Error("prompt HTTP 500") })
+    await harness.initialize()
+    await harness.run("question")
+
+    expect(harness.answerDialog).toBeUndefined()
+    expect(harness.calls.toasts.at(-1)?.message).toContain("prompt HTTP 500")
+    expect(harness.calls.deletes.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
+  })
+
+  test("a tool attempt warns without displaying an answer and deletes the fork", async () => {
+    const harness = setup({ answerParts: [{ type: "tool", tool: "bash", callID: "call-1", state: {} }] })
+    await harness.initialize()
+    await harness.run("run a command")
+
+    expect(harness.answerDialog).toBeUndefined()
+    expect(harness.calls.toasts.at(-1)?.message).toContain("bash")
+    expect(harness.calls.deletes.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
+  })
+
+  test("an empty model response warns and deletes the fork", async () => {
+    const harness = setup({ answerParts: [] })
+    await harness.initialize()
+    await harness.run("question")
+
+    expect(harness.answerDialog).toBeUndefined()
+    expect(harness.calls.toasts.at(-1)?.message).toContain("No response")
+    expect(harness.calls.deletes.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
+  })
+
+  test("a failed fork deletion is retained and retried during disposal", async () => {
+    const harness = setup({ deleteFailures: 1 })
+    await harness.initialize()
+    await harness.run("question")
+    await harness.dispose()
+
+    expect(harness.calls.deletes.filter((call) => call.parameters.sessionID === "fork-1")).toHaveLength(2)
+  })
+
+  test("repeated bounded deletion failures do not reject disposal", async () => {
+    const harness = setup({ deleteFailures: 2 })
+    await harness.initialize()
+    await harness.run("question")
+    await expect(harness.dispose()).resolves.toBeUndefined()
+
+    const deletes = harness.calls.deletes.filter((call) => call.parameters.sessionID === "fork-1")
+    expect(deletes).toHaveLength(2)
+    expect(deletes.at(-1)?.options?.signal).toBeInstanceOf(AbortSignal)
   })
 
   test("a failed answer dialog becomes a warning without rejecting", async () => {

@@ -4,7 +4,6 @@
   "private": true,
   "packageManager": "bun@1.3.14",
   "type": "module",
-  "main": "./src/tui.ts",
   "exports": {
     ".": "./src/tui.ts",
     "./tui": "./src/tui.ts"

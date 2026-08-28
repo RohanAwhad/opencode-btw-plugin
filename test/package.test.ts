@@ -3,6 +3,13 @@ import fs from "node:fs"
 import path from "node:path"
 
 describe("TUI package entrypoint", () => {
+  test("declares only a TUI plugin target", () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "..", "package.json"), "utf8"))
+    expect(manifest.main).toBeUndefined()
+    expect(manifest.exports["./tui"]).toBe("./src/tui.ts")
+    expect(manifest.exports["./server"]).toBeUndefined()
+  })
+
   test("resolves the exported TUI module", async () => {
     const loaded = await import("opencode-btw-plugin/tui")
     expect(loaded.default.id).toBe("opencode-btw-plugin")

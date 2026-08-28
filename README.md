@@ -57,7 +57,7 @@ parent user or assistant message is created.
 | Inherit context | `client.session.fork()` |
 | Disable capabilities | `tools: { "*": false }`, system rule, and wrapped reminder |
 | Reject tool attempts | any returned tool part overrides accompanying text |
-| Display | TUI answer dialog |
+| Display | bounded, scrollable TUI answer dialog |
 | Clean up | throwaway fork after every request |
 
 All correctness-critical SDK calls use `throwOnError: true`. Provider-reported
@@ -68,9 +68,9 @@ can run per plugin process; overlapping attempts are rejected with a warning.
 
 - **No parent turn:** the TUI action does not call `session.command()` or prompt
   the parent session.
-- **No tools:** wildcard default-deny removes built-in, plugin, MCP, and future
-  tools from the side request.
-- **Single response:** no tool loop can run.
+- **No actionable tools:** wildcard default-deny removes built-in, plugin, MCP,
+  and future capabilities from the side request.
+- **One requested answer:** no actionable tool loop can run.
 - **Transparent failure:** side-channel errors do not reject the TUI command.
   The plugin attempts a warning toast and writes diagnostic events to OpenCode's
   host logger.
@@ -80,6 +80,9 @@ can run per plugin process; overlapping attempts are rejected with a warning.
 - TUI only. The desktop/web app does not load TUI plugins.
 - `/btw` opens a modal; inline `/btw <question>` is not supported.
 - The side request is not streamed and remains foreground work until complete.
+- Closing or replacing the busy dialog cancels the side request.
+- OpenCode may inject an inert `_noop` tool for some GitHub Copilot histories.
+  It grants no capability but can add an internal tool round.
 - A hard process kill can skip fork cleanup.
 - Shutdown cleanup is bounded and best effort. A fork response delayed beyond
   the host's disposal window may arrive too late to clean synchronously.

@@ -20,12 +20,16 @@ command pipeline.
   restart reconciliation and hidden child-session cleanup are unnecessary.
 - Added TUI/package/error/concurrency/disposal regressions, tracked `bun.lock`,
   pinned the toolchain, and added GitHub Actions CI.
+- Removed the false `main` server target, made busy-dialog closure cancel the
+  request, and replaced the unbounded alert with a scrollable answer surface.
+- Restored exact fork-prompt, prompt-rejection, tool-attempt, no-response, and
+  failed-delete retry coverage after the server-to-TUI test rewrite.
 
 ### Verification
 
 - `bun install --frozen-lockfile` → clean.
 - `bun run typecheck` → clean.
-- `bun test` → 33 pass / 0 fail.
+- `bun test` → 41 pass / 0 fail.
 - `git diff --check` → clean.
 
 ## 2026-08-28 — RELOOP 1 (deep-QA fixes)
