@@ -10,13 +10,12 @@ describe("wrapQuestion", () => {
     expect(wrapped).toContain("<system-reminder>")
     expect(wrapped).toContain("</system-reminder>")
     expect(wrapped).toContain(question)
-    // the question must come after the reminder, not inside it
     expect(wrapped.indexOf(question)).toBeGreaterThan(wrapped.indexOf("</system-reminder>"))
   })
 
-  test("(i) states it is a separate agent and the main agent is not interrupted", () => {
+  test("(i) states it is a separate agent and the main session is not prompted", () => {
     expect(lower).toContain("separate")
-    expect(lower).toContain("not interrupted")
+    expect(lower).toContain("not prompted")
   })
 
   test("(ii) states there are no tools", () => {

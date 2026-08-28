@@ -25,11 +25,17 @@ describe("extractAnswer", () => {
     expect(result).toEqual({ kind: "tool_attempt", toolName: "bash" })
   })
 
-  test("prefers a real text answer over a co-occurring tool part", () => {
-    const result = extractAnswer(
-      parts({ type: "text", text: "the answer" }, { type: "tool", tool: "read", callID: "c1", state: {} }),
-    )
-    expect(result).toEqual({ kind: "answer", text: "the answer" })
+  test("rejects mixed text and tool parts in either order", () => {
+    expect(
+      extractAnswer(
+        parts({ type: "text", text: "the answer" }, { type: "tool", tool: "read", callID: "c1", state: {} }),
+      ),
+    ).toEqual({ kind: "tool_attempt", toolName: "read" })
+    expect(
+      extractAnswer(
+        parts({ type: "tool", tool: "bash", callID: "c1", state: {} }, { type: "text", text: "done" }),
+      ),
+    ).toEqual({ kind: "tool_attempt", toolName: "bash" })
   })
 
   test("returns no_response for empty or whitespace-only / textless parts", () => {

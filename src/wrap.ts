@@ -6,7 +6,7 @@ export function wrapQuestion(question: string): string {
 
 IMPORTANT CONTEXT:
 - You are a separate, lightweight side-question agent spawned to answer this one question.
-- The main agent is NOT interrupted — it continues its own work independently in the background.
+- The main session is not prompted or modified by this side question.
 - You share the conversation context but are a completely separate instance.
 - Do NOT reference being interrupted or what you were "previously doing" — that framing is incorrect.
 

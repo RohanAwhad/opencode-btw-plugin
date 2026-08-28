@@ -6,7 +6,6 @@ export const defaultConfig: BtwConfig = {
   enabled: true,
 }
 
-// Merge a raw options object (from opencode.jsonc plugin config) over the defaults.
 // MVP has a single flag; model/context/display overrides are deferred.
 export function resolveConfig(raw: unknown, base: BtwConfig = defaultConfig): BtwConfig {
   const merged: BtwConfig = { ...base }

@@ -1,5 +1,33 @@
 # devlogs — opencode-btw-plugin
 
+## 2026-08-28 — PR review remediation
+
+The final review proved that OpenCode 1.18.25 always prompts the parent after a
+`command.execute.before` hook. Replaced the server-command implementation with a
+TUI plugin command that opens a question dialog and displays the answer in a
+second dialog. This is the supported plugin path that never enters the parent
+command pipeline.
+
+- Moved the entrypoint from `src/server.ts` to `src/tui.ts`; added the required
+  `./tui` package export and documented `tui.jsonc` installation.
+- Replaced the fixed tool deny-list with `{"*": false}` and reject any returned
+  tool part before accepting text.
+- Enabled `throwOnError` for SDK calls, reject provider-reported errors, send
+  non-fatal diagnostics to the host logger, and isolate toast/dialog failures.
+- Allow one request at a time, retain ownership of plugin dialogs, pass the TUI
+  lifecycle abort signal into SDK requests, and bound shutdown cleanup.
+- Removed persistent answer children. Answers are now ephemeral TUI dialogs, so
+  restart reconciliation and hidden child-session cleanup are unnecessary.
+- Added TUI/package/error/concurrency/disposal regressions, tracked `bun.lock`,
+  pinned the toolchain, and added GitHub Actions CI.
+
+### Verification
+
+- `bun install --frozen-lockfile` → clean.
+- `bun run typecheck` → clean.
+- `bun test` → 33 pass / 0 fail.
+- `git diff --check` → clean.
+
 ## 2026-08-28 — RELOOP 1 (deep-QA fixes)
 
 Deep-QA (adversarial FAIL) found one blocking defect + high-value fixes. Applied
