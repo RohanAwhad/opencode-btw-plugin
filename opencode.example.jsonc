@@ -1,0 +1,20 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Load the side-channel plugin. Use the published package name, a local
+  // absolute path, or a github: spec. The `[name, options]` tuple form is only
+  // needed when you want to override defaults (e.g. { "btw": { "enabled": false } }).
+  "plugin": [
+    "opencode-btw-plugin"
+    // local development: ["/absolute/path/to/opencode-btw-plugin", { "btw": { "enabled": true } }]
+  ],
+  // REQUIRED: register `/btw` as a command. OpenCode only fires
+  // `command.execute.before` for registered commands — without this block the
+  // plugin's interception never runs and `/btw` hits the main model as a normal turn.
+  "command": {
+    "btw": {
+      "description": "Ask a quick side question without polluting the main conversation",
+      "template": "$ARGUMENTS",
+      "subtask": false
+    }
+  }
+}

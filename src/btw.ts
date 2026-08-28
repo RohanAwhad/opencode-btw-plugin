@@ -50,11 +50,17 @@ function errorMessage(err: unknown): string {
 
 // Best-effort session deletion — never throws. Used for the ephemeral fork and
 // for tracked display children (cleanup must not cascade into the main session).
-export async function safeDelete(client: OpencodeClient, sessionID: string): Promise<void> {
+// A failed delete is logged at debug level rather than swallowed silently.
+export async function safeDelete(
+  client: OpencodeClient,
+  sessionID: string,
+  logger: BtwLogger,
+): Promise<void> {
   try {
     await client.session.delete({ path: { id: sessionID } })
-  } catch {
+  } catch (err) {
     // Cleanup is best-effort; a failed delete must never break the command turn.
+    logger.log("debug", { event: "delete_failed", session: sessionID, message: errorMessage(err) })
   }
 }
 
@@ -92,8 +98,11 @@ export function extractAnswer(parts: Part[]): SideQuestionResult {
 
 // Prompt an already-created fork under the no-tools + single-response constraints
 // and extract the answer. The fork inherits the parent's history, so no manual
-// re-seeding is needed. noReply keeps the exchange out of the fork's own history;
-// ephemerality is guaranteed by deleting the fork, not by noReply (Spike b).
+// re-seeding is needed. NOTE: we intentionally do NOT set `noReply` here — we need
+// the assistant's answer parts back to extract the answer, and `noReply` can return
+// a response without assistant parts (Spike b), silently degrading the happy path
+// to `no_response`. Ephemerality is guaranteed by deleting the fork in `finally`
+// (the fork is always thrown away), not by `noReply`, so persistence is irrelevant.
 export async function runForkedAnswer(
   client: OpencodeClient,
   forkedID: string,
@@ -104,7 +113,6 @@ export async function runForkedAnswer(
     await client.session.prompt({
       path: { id: forkedID },
       body: {
-        noReply: true,
         system: NO_TOOLS_SYSTEM,
         tools: NO_TOOLS,
         parts: [{ type: "text", text: wrapped }],
@@ -121,16 +129,21 @@ function renderAnswer(question: string, answerText: string): string {
 // Post the answer to an ephemeral child session (parentID = current session) so
 // it renders as full, scrollable markdown without touching the main history.
 // noReply prevents the child from running its own model turn on the posted text.
+// The child id is recorded in `lastChild` IMMEDIATELY after create succeeds (before
+// the throwable prompt) so a thrown child prompt can still be cleaned up on repeat
+// /btw or dispose rather than orphaning the created session (E1).
 export async function displayInChildSession(
   client: OpencodeClient,
   parentSessionID: string,
   question: string,
   answerText: string,
+  lastChild: Map<string, string>,
 ): Promise<string> {
   const child = (
     await client.session.create({ body: { title: BTW_CHILD_TITLE, parentID: parentSessionID } })
   ).data
   if (!child) throw new Error("failed to create /btw child session")
+  lastChild.set(parentSessionID, child.id)
   await client.session.prompt({
     path: { id: child.id },
     body: { noReply: true, parts: [{ type: "text", text: renderAnswer(question, answerText) }] },
@@ -191,11 +204,12 @@ export async function askSideQuestion(
     if (result.kind === "answer") {
       const prior = lastChild.get(parentSessionID)
       if (prior) {
-        await safeDelete(client, prior)
+        await safeDelete(client, prior, logger)
         lastChild.delete(parentSessionID)
       }
-      const childID = await displayInChildSession(client, parentSessionID, question, result.text)
-      lastChild.set(parentSessionID, childID)
+      // displayInChildSession records the new child in `lastChild` right after
+      // create (before the throwable prompt), so no orphan on a prompt failure.
+      const childID = await displayInChildSession(client, parentSessionID, question, result.text, lastChild)
       logger.log("info", {
         event: "answer",
         session: parentSessionID,
@@ -215,6 +229,6 @@ export async function askSideQuestion(
     logger.log("error", { event: "api_error", session: parentSessionID, message })
     await showPointerToast(client, messageFor({ kind: "api_error", message }), "warning")
   } finally {
-    if (forkedID) await safeDelete(client, forkedID)
+    if (forkedID) await safeDelete(client, forkedID, logger)
   }
 }

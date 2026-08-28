@@ -12,24 +12,44 @@ touched by the question or the answer.
 
 ## Install
 
-Add the plugin to your `opencode.jsonc`:
+You must add **two** things to your `opencode.jsonc`: the **plugin** (loads the
+side-channel logic) **and** a `command` registration for `btw`. OpenCode fires
+`command.execute.before` only for **registered** commands — without the `command`
+block, `/btw <question>` is sent to the main model as a normal turn (the exact
+pollution this plugin exists to prevent). See [`opencode.example.jsonc`](opencode.example.jsonc).
 
 ```jsonc
 {
   "plugin": [
     "opencode-btw-plugin"
     // or a local path: ["/absolute/path/to/opencode-btw-plugin"]
-  ]
+  ],
+  "command": {
+    "btw": {
+      "description": "Ask a quick side question without polluting the main conversation",
+      "template": "$ARGUMENTS",
+      "subtask": false
+    }
+  }
 }
 ```
 
-Optional config (defaults shown):
+Restart OpenCode, then use `/btw <your question>`.
+
+Optional plugin config (defaults shown) — the `command` block is still required:
 
 ```jsonc
 {
   "plugin": [
     ["opencode-btw-plugin", { "btw": { "enabled": true } }]
-  ]
+  ],
+  "command": {
+    "btw": {
+      "description": "Ask a quick side question without polluting the main conversation",
+      "template": "$ARGUMENTS",
+      "subtask": false
+    }
+  }
 }
 ```
 
@@ -61,7 +81,7 @@ An empty question (`/btw` with no text) shows a usage toast and does nothing els
 | Intercept the command | `command.execute.before` hook filters `command === "btw"` |
 | Suppress the main turn | `output.parts` replaced with an `ignored`/`synthetic` placeholder |
 | Inherit context | `client.session.fork()` copies the parent's history into a throwaway fork |
-| Constrain the agent | `noReply` + a no-tools deny-map + a no-tools system string + a system-reminder wrapper |
+| Constrain the agent | a no-tools deny-map + a no-tools system string + a system-reminder wrapper (single-turn since no tool loop can run) |
 | Extract the answer | concatenate the `text` parts, ignore `reasoning`, detect tool-attempts |
 | Display | post the answer to a child session created with `parentID` = current session |
 | Point the user | `client.tui.showToast()` |
@@ -96,6 +116,18 @@ Pure plugins cannot control the OpenCode TUI, so compared to Claude Code's nativ
 - No streaming — the answer arrives all at once.
 - No custom scroll/dismiss keybindings — you use OpenCode's normal session UI.
 - The display child may linger in `/session` until the next `/btw` or shutdown.
+
+Behavioral caveats to be aware of:
+
+- **Synchronous:** the command turn blocks until the fork's answer returns, so
+  `/btw` is not truly "non-interrupting" in wall-clock terms — the main turn is
+  held for the duration of the side answer's model round-trip (no timeout guard).
+- **Hard-kill leak:** ephemerality (fork deletion) runs in `finally`. A hard
+  process kill (SIGKILL) mid-flight skips it, leaving one undeleted fork session.
+- **Question-turn suppression is best-effort:** hiding the literal `/btw ...`
+  turn relies on the runtime honoring `synthetic`/`ignored` parts; if it does
+  not, a placeholder turn may show. The hard invariant (the *answer* never enters
+  main history) holds regardless — it depends only on the deleted fork + child.
 
 Also deferred for the MVP: model-override config, context-depth limiting,
 display-mode config (`toast`/`session`/`auto`), and usage telemetry.

@@ -1,5 +1,40 @@
 # devlogs — opencode-btw-plugin
 
+## 2026-08-28 — RELOOP 1 (deep-QA fixes)
+
+Deep-QA (adversarial FAIL) found one blocking defect + high-value fixes. Applied
+a focused set on the same branch (PR #1); minimal diffs, no unrelated rewrites.
+
+- **BLOCKING (QA 5b): `/btw` never registered.** README §Install told users to
+  add only the plugin; OpenCode fires `command.execute.before` only for
+  *registered* commands, so `/btw` hit the main model — the exact pollution the
+  plugin prevents. Fix: README §Install now requires BOTH the plugin AND a
+  `"command": { "btw": {…} }` block (mirrors goal-plugin); added
+  `opencode.example.jsonc` at repo root. Verified via `opencode debug config`
+  with the documented config → `command keys: ['btw', 'goal']` (was `['goal']`).
+- **C1: dropped `noReply` from the FORK prompt** (`runForkedAnswer`). `noReply`
+  can return a response without assistant parts → silent `no_response`. We need
+  the answer parts back; ephemerality still comes from deleting the fork in
+  `finally`. Kept `noReply` on the CHILD display prompt. Updated the fork-prompt
+  test to assert `noReply !== true` (kept all no-tools + wrapped-question asserts).
+- **E1: orphan child on child-prompt throw.** `displayInChildSession` now records
+  the new child in `lastChild` immediately after `session.create` (before the
+  throwable prompt), so a failed prompt is still cleaned up on repeat/dispose.
+- **S1: `safeDelete` now logs** `event=delete_failed` at debug instead of a silent
+  swallow (added a `logger` param; updated the 3 call sites).
+- **T1: api_error test** — forces `session.prompt` to throw; asserts no
+  propagation, a warning toast with the message, and fork still deleted.
+- **T2: `test/config.test.ts`** — `resolveConfig` defaults/overrides, `btwOptions`
+  nesting (`{btw:{…}}` vs bare), and `enabled:false` short-circuit (no fork/toast).
+- **README limitations** — added synchronous-block, hard-kill-leak, and
+  best-effort question-suppression caveats.
+
+### Verification (reloop)
+
+- `bun install && bun run typecheck` → exit 0 (strict, clean).
+- `bun test` → **21 pass / 0 fail / 75 expect() calls** across 4 files (was 13/52/3).
+- `opencode debug config` (documented example) → `command keys: ['btw', 'goal']`.
+
 ## 2026-08-28 — MVP (all three phases, one PR)
 
 Implemented the `/btw` side-question plugin per the approved spec

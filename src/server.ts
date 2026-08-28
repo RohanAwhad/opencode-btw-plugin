@@ -13,7 +13,7 @@ const server: Plugin = async (input, options) => {
 
   const hooks: Hooks = {
     dispose: async () => {
-      for (const childID of lastChild.values()) await safeDelete(input.client, childID)
+      for (const childID of lastChild.values()) await safeDelete(input.client, childID, logger)
       lastChild.clear()
     },
     "command.execute.before": async ({ command, sessionID, arguments: argumentsText }, output) => {
