@@ -131,6 +131,7 @@ export async function askSideQuestion(
       await client.session.fork({ sessionID: parentSessionID }, { throwOnError: true })
     ).data.id
     activeForks.add(forkedID)
+    if (signal.aborted) return
     const result = await runForkedAnswer(client, forkedID, wrapQuestion(question), signal)
 
     if (result.kind === "answer") {
@@ -151,6 +152,10 @@ export async function askSideQuestion(
     logger.log("info", { event: result.kind, session: parentSessionID })
     notifySafely(notify, logger, messageFor(result), "warning")
   } catch (err) {
+    if (signal.aborted) {
+      logger.log("info", { event: "cancelled", session: parentSessionID })
+      return
+    }
     const message = errorMessage(err)
     logger.log("error", { event: "api_error", session: parentSessionID, message })
     notifySafely(notify, logger, messageFor({ kind: "api_error", message }), "warning")

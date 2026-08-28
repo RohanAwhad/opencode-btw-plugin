@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { TuiDialogPromptProps, TuiPluginApi } from "@opencode-ai/plugin/tui"
-import type { AnswerDialogProps } from "../src/answer-dialog"
+import type { AnswerDialogProps, AnswerNavigation } from "../src/answer-dialog"
 import plugin, { createTui } from "../src/tui"
 import { wrapQuestion } from "../src/wrap"
 
@@ -13,6 +13,12 @@ type RegisteredCommand = {
   name: string
   slashName?: string
   run: () => void
+}
+
+type RegisteredLayer = {
+  priority?: number
+  commands?: RegisteredCommand[]
+  bindings?: Array<{ key: string; cmd?: () => void }>
 }
 
 type SetupOptions = {
@@ -39,6 +45,8 @@ function setup(options: SetupOptions = {}) {
     toasts: [] as Array<Record<string, unknown>>,
     sizes: [] as string[],
     clears: 0,
+    layers: [] as RegisteredLayer[],
+    layerUnregisters: 0,
   }
   let forkSequence = 0
   let command: RegisteredCommand | undefined
@@ -113,9 +121,12 @@ function setup(options: SetupOptions = {}) {
     theme: { current: { text: {}, textMuted: {} } },
     route: { current: options.home ? { name: "home" } : { name: "session", params: { sessionID: "parent-1" } } },
     keymap: {
-      registerLayer: (layer: { commands: RegisteredCommand[] }) => {
-        command = layer.commands[0]
-        return () => {}
+      registerLayer: (layer: RegisteredLayer) => {
+        calls.layers.push(layer)
+        if (layer.commands?.[0]) command = layer.commands[0]
+        return () => {
+          calls.layerUnregisters += 1
+        }
       },
     },
     ui: {
@@ -155,6 +166,15 @@ function setup(options: SetupOptions = {}) {
     renderAnswer: (props) => {
       if (options.answerDialogError) throw options.answerDialogError
       answerDialog = props
+      const navigation: AnswerNavigation = {
+        up: () => {},
+        down: () => {},
+        pageUp: () => {},
+        pageDown: () => {},
+        home: () => {},
+        end: () => {},
+      }
+      props.onNavigationReady?.(navigation)
       return {} as never
     },
     wait: async () => {},
@@ -227,7 +247,26 @@ describe("btw TUI plugin", () => {
     expect(harness.answerDialog?.question).toBe("what is 6 * 7?")
     expect(harness.answerDialog?.answer).toBe("42")
     expect(harness.calls.sizes.at(-1)).toBe("large")
+    const navigationLayer = harness.calls.layers.find((layer) => layer.priority === 2000)
+    expect(navigationLayer?.bindings?.map((binding) => binding.key)).toEqual([
+      "up",
+      "down",
+      "pageup",
+      "pagedown",
+      "home",
+      "end",
+    ])
     expect(harness.calls.deletes.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
+  })
+
+  test("reopening /btw removes the previous answer navigation layer", async () => {
+    const harness = setup()
+    await harness.initialize()
+    await harness.run("first")
+    expect(harness.calls.layers.some((layer) => layer.priority === 2000)).toBe(true)
+
+    harness.command?.run()
+    expect(harness.calls.layerUnregisters).toBe(1)
   })
 
   test("rejects overlapping requests without replacing the pending answer", async () => {
@@ -324,6 +363,24 @@ describe("btw TUI plugin", () => {
     expect(harness.answerDialog).toBeUndefined()
     expect(harness.calls.aborts.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
     expect(harness.calls.logs.some((call) => call.parameters.message === "cancelled")).toBe(true)
+  })
+
+  test("closing the busy dialog before fork creation returns prevents prompting", async () => {
+    let releaseFork!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseFork = resolve
+    })
+    const harness = setup({ forkGate: gate })
+    await harness.initialize()
+    const request = harness.run("question")
+    await Promise.resolve()
+    harness.replaceWithExternalDialog()
+    releaseFork()
+    await request
+
+    expect(harness.calls.prompts).toHaveLength(0)
+    expect(harness.calls.logs.some((call) => call.parameters.message === "answer")).toBe(false)
+    expect(harness.calls.deletes.some((call) => call.parameters.sessionID === "fork-1")).toBe(true)
   })
 
   test("disposal does not clear a dialog the plugin does not own", async () => {

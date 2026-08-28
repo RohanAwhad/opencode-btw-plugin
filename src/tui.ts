@@ -1,5 +1,5 @@
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui"
-import { AnswerDialog, type AnswerDialogProps } from "./answer-dialog"
+import { AnswerDialog, type AnswerDialogProps, type AnswerNavigation } from "./answer-dialog"
 import { askSideQuestion, notifySafely, safeDelete, type Notify, type ShowAnswer } from "./btw"
 import { btwOptions, resolveConfig } from "./config"
 import { BtwLogger } from "./log"
@@ -22,6 +22,7 @@ export function createTui(dependencies: TuiDependencies = {}): TuiPlugin {
   const activeForks = new Set<string>()
   let pending: Promise<void> | undefined
   let requestAbort: AbortController | undefined
+  let unregisterAnswerKeys: (() => void) | undefined
   let dialogOwned = false
   let dialogToken: symbol | undefined
   let disposed = false
@@ -40,6 +41,8 @@ export function createTui(dependencies: TuiDependencies = {}): TuiPlugin {
     size: "medium" | "large",
     onExternalClose?: () => void,
   ) => {
+    unregisterAnswerKeys?.()
+    unregisterAnswerKeys = undefined
     const token = Symbol()
     dialogToken = token
     api.ui.dialog.replace(render, () => {
@@ -52,6 +55,8 @@ export function createTui(dependencies: TuiDependencies = {}): TuiPlugin {
     api.ui.dialog.setSize(size)
   }
   const clearDialog = () => {
+    unregisterAnswerKeys?.()
+    unregisterAnswerKeys = undefined
     dialogToken = undefined
     dialogOwned = false
     api.ui.dialog.clear()
@@ -64,6 +69,20 @@ export function createTui(dependencies: TuiDependencies = {}): TuiPlugin {
     if (variant === "warning" && dialogOwned) clearDialog()
     toast(message, variant)
   }
+  const registerAnswerNavigation = (navigation: AnswerNavigation) => {
+    unregisterAnswerKeys?.()
+    unregisterAnswerKeys = api.keymap.registerLayer({
+      priority: 2000,
+      bindings: [
+        { key: "up", cmd: navigation.up },
+        { key: "down", cmd: navigation.down },
+        { key: "pageup", cmd: navigation.pageUp },
+        { key: "pagedown", cmd: navigation.pageDown },
+        { key: "home", cmd: navigation.home },
+        { key: "end", cmd: navigation.end },
+      ],
+    })
+  }
   const showAnswer: ShowAnswer = (question, answer) => {
     if (disposed || !dialogOwned) return
     replaceDialog(
@@ -71,12 +90,16 @@ export function createTui(dependencies: TuiDependencies = {}): TuiPlugin {
         renderAnswer({
           question,
           answer,
-          terminalHeight: api.renderer.height,
           text: api.theme.current.text,
           textMuted: api.theme.current.textMuted,
           onClose: clearDialog,
+          onNavigationReady: registerAnswerNavigation,
         }),
       "large",
+      () => {
+        unregisterAnswerKeys?.()
+        unregisterAnswerKeys = undefined
+      },
     )
   }
 

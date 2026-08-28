@@ -1,17 +1,35 @@
-import { TextAttributes, type KeyEvent, type RGBA, type ScrollBoxRenderable } from "@opentui/core"
+import {
+  TextAttributes,
+  type BoxRenderable,
+  type KeyEvent,
+  type RGBA,
+  type ScrollBoxRenderable,
+  type TextRenderable,
+} from "@opentui/core"
+import { onResize, useTerminalDimensions } from "@opentui/solid"
+
+export type AnswerNavigation = {
+  up: () => void
+  down: () => void
+  pageUp: () => void
+  pageDown: () => void
+  home: () => void
+  end: () => void
+}
 
 export type AnswerDialogProps = {
   question: string
   answer: string
-  terminalHeight: number
   text: RGBA
   textMuted: RGBA
   onClose: () => void
+  onNavigationReady?: (navigation: AnswerNavigation) => void
 }
 
-export function answerTitle(question: string): string {
+export function answerTitle(question: string, maxLength = 60): string {
   const value = question.replaceAll("\n", " ").trim()
-  return `/btw ${value.length > 60 ? `${value.slice(0, 57)}...` : value}`
+  const limit = Math.max(4, maxLength)
+  return `/btw ${value.length > limit ? `${value.slice(0, limit - 3)}...` : value}`
 }
 
 export function answerDialogHeight(terminalHeight: number): number {
@@ -19,15 +37,31 @@ export function answerDialogHeight(terminalHeight: number): number {
 }
 
 export function AnswerDialog(props: AnswerDialogProps) {
+  const dimensions = useTerminalDimensions()
+  let container: BoxRenderable | undefined
   let scroll: ScrollBoxRenderable | undefined
+  let title: TextRenderable | undefined
+  const titleForWidth = (width: number) => answerTitle(props.question, Math.min(32, width - 24))
+  onResize((width, height) => {
+    if (container) container.height = answerDialogHeight(height)
+    if (title) title.content = titleForWidth(width)
+  })
+  const navigation: AnswerNavigation = {
+    up: () => scroll?.scrollBy(-1),
+    down: () => scroll?.scrollBy(1),
+    pageUp: () => scroll?.scrollBy(-(scroll?.height ?? 1)),
+    pageDown: () => scroll?.scrollBy(scroll?.height ?? 1),
+    home: () => scroll?.scrollTo(0),
+    end: () => scroll?.scrollTo(scroll?.scrollHeight ?? 0),
+  }
   const onKeyDown = (event: KeyEvent) => {
     const movements: Record<string, () => void> = {
-      up: () => scroll?.scrollBy(-1),
-      down: () => scroll?.scrollBy(1),
-      pageup: () => scroll?.scrollBy(-(scroll?.height ?? 1)),
-      pagedown: () => scroll?.scrollBy(scroll?.height ?? 1),
-      home: () => scroll?.scrollTo(0),
-      end: () => scroll?.scrollTo(scroll?.scrollHeight ?? 0),
+      up: navigation.up,
+      down: navigation.down,
+      pageup: navigation.pageUp,
+      pagedown: navigation.pageDown,
+      home: navigation.home,
+      end: navigation.end,
     }
     const move = movements[event.name]
     if (!move) return
@@ -37,17 +71,26 @@ export function AnswerDialog(props: AnswerDialogProps) {
   }
 
   return (
-    <box height={answerDialogHeight(props.terminalHeight)} paddingLeft={2} paddingRight={2} gap={1}>
+    <box
+      ref={(element: BoxRenderable) => (container = element)}
+      height={answerDialogHeight(dimensions().height)}
+      paddingLeft={2}
+      paddingRight={2}
+      gap={1}
+    >
       <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
-        <text attributes={TextAttributes.BOLD} fg={props.text}>
-          {answerTitle(props.question)}
+        <text ref={(element: TextRenderable) => (title = element)} attributes={TextAttributes.BOLD} fg={props.text}>
+          {titleForWidth(dimensions().width)}
         </text>
         <text fg={props.textMuted} onMouseUp={props.onClose}>
           esc
         </text>
       </box>
       <scrollbox
-        ref={(element: ScrollBoxRenderable) => (scroll = element)}
+        ref={(element: ScrollBoxRenderable) => {
+          scroll = element
+          props.onNavigationReady?.(navigation)
+        }}
         flexGrow={1}
         focused
         onKeyDown={onKeyDown}
